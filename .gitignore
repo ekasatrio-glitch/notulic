@@ -1,0 +1,36 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Dependencies and build products
+node_modules/
+dist/
+
+# Runtime data, downloads, and generated deliverables
+data/
+downloads/
+output/
+notulic_runs/
+*.mp4
+*.mkv
+*.mov
+*.webm
+*.avi
+*.m4v
+*.wav
+*.m4a
+*.mp3
+*.srt
+*.pdf
+
+# Logs, editor, and OS files
+*.log
+.DS_Store
+.idea/
+.vscode/
+coverage/
+.tmp/
+*.part

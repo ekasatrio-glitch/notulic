@@ -1,0 +1,8 @@
+packages:
+  - "."
+  - "website"
+allowBuilds:
+  '@google/genai': true
+  esbuild: true
+  protobufjs: true
+  puppeteer: true

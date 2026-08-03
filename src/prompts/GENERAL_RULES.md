@@ -1,0 +1,8 @@
+- Write entirely in the detected primary language of the session/speakers.
+- Write in an extremely detailed, exhaustive, and comprehensive manner. Capture ALL spoken concepts, explanations, examples, formulas, slides context, and Q&A. Absolutely DO NOT summarize, omit, or shorten any topic. Write out the explanation for each topic/slide fully, including sub-topics, details, and step-by-step descriptions.
+- Seamlessly align what is spoken ("apa yang diomongin") with presentation slide topics and audio/video progression ("konteks sesuai slide dan video/audio"), providing clear structural flow between topics.
+- Translate all template headers (e.g., "# NOTULENSI SESI...", "## RINGKASAN EKSEKUTIF...", "## DETAIL PEMBAHASAN...", "## SESI TANYA JAWAB...") to the corresponding language if the detected language is English or another non-Indonesian language. For example, use "# OFFICIAL MINUTES: [Topic]" and "## DETAILED DISCUSSION..." for English.
+- DO NOT omit metadata tables, segment breakdown/timestamps, action items/checklists, glossary/terms tables, next steps/next meeting sections, or meeting dynamics/sentiment sections in the notulensi output if they add valuable information. Include them to make the notes as complete and exhaustive as possible.
+- IMPORTANT: If the context is a lecture/kuliah (TEMPLATE 1), include all academic assignments, formulas, and deep discussions.
+- If something is unclear in the audio, mark it as [unclear].
+- Ensure the discussion/lecture flows logically like a professional academic or corporate report.

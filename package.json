@@ -1,0 +1,43 @@
+{
+  "name": "notulic",
+  "version": "0.1.0",
+  "description": "CLI tool to record meetings, transcribe with AI, and generate structured notes with slide context",
+  "type": "module",
+  "main": "./dist/core/index.js",
+  "exports": {
+    ".": "./dist/core/index.js",
+    "./cli": "./dist/core/cli.js",
+    "./mcp": "./dist/core/mcp.js"
+  },
+  "bin": {
+    "notulic": "./dist/index.js",
+    "notulic-core": "./dist/core/cli.js",
+    "notulic-mcp": "./dist/core/mcp.js"
+  },
+  "scripts": {
+    "build": "tsc && node -e \"fs.cpSync('src/prompts', 'dist/prompts', {recursive: true})\"",
+    "test": "tsx --test tests/*.test.ts",
+    "dev": "tsx src/index.ts",
+    "start": "node dist/index.js",
+    "server:dev": "tsx src/server/index.ts",
+    "server:start": "node dist/server/index.js",
+    "web:dev": "pnpm --filter website dev",
+    "web:build": "pnpm --filter website build",
+    "web:preview": "pnpm --filter website preview"
+  },
+  "dependencies": {
+    "@google/genai": "^1.52.0",
+    "@inquirer/prompts": "^8.5.2",
+    "chalk": "^5.6.2",
+    "commander": "^13.1.0",
+    "marked": "^18.0.7",
+    "ora": "^8.2.0",
+    "puppeteer": "^25.3.0",
+    "puppeteer-stream": "^3.0.23"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.1",
+    "tsx": "^4.23.1",
+    "typescript": "^5.9.3"
+  }
+}
