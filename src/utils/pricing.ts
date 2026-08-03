@@ -32,6 +32,9 @@ const PRICING: Array<{ prefix: string; input: number; output: number }> = [
   { prefix: "o1",                   input: 15.00,  output: 60.00  },
   { prefix: "o3-mini",              input: 1.10,   output: 4.40   },
   { prefix: "o3",                   input: 10.00,  output: 40.00  },
+  // DeepSeek (conservative cache-miss rates; cache-hit input may be lower)
+  { prefix: "deepseek-v4-flash",    input: 0.14,   output: 0.28   },
+  { prefix: "deepseek-v4-pro",      input: 0.435,  output: 0.87   },
   // notulic (9router alias — treated as gemini-2.5-flash equivalent)
   { prefix: "notulic",              input: 0.30,   output: 2.50   },
 ];

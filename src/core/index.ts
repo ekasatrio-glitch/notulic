@@ -2,13 +2,16 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { execFileSync } from "node:child_process";
-import { generateAllOutputs, generateNotulenFromTranscript, type GenerateAllOutputsResult } from "../services/ai.js";
+import { generateAllOutputs, generateNotulenFromTranscript, type GenerateAllOutputsResult, type TokenUsage } from "../services/ai.js";
+import { transcribeAudio, offsetSegments, segmentsToSrt, type TranscriptSegment, type TranscriptionResult } from "../services/stt.js";
 import { isUrl, downloadMediaFromUrl } from "../utils/downloader.js";
 import { convertMarkdownToPdf } from "../utils/pdfConverter.js";
 import { createScreenshotPdf } from "../utils/screenshotPdf.js";
 import { isVideoFile } from "../utils/media.js";
 import { calculateCost } from "../utils/pricing.js";
-import { getApiKey, getModelName } from "../utils/config.js";
+import { getApiKey, getNotesModel, getResourceLimits, getSttCacheModel, getSttModel, getSttProvider } from "../utils/config.js";
+import { acquireJobLock } from "../utils/jobControl.js";
+import { getTranscriptCacheDir, hashFile, pruneCache } from "../utils/cache.js";
 import type { AiOptimizationMode } from "../services/aiOptimizer.js";
 
 export interface NotulicCoreOptions {
@@ -42,7 +45,16 @@ export interface NotulicCoreOptions {
   notesFromTranscript?: boolean;
   /** Scene-change threshold used to detect slide/screen changes (default: 0.12; lower catches more changes). */
   screenshotSceneThreshold?: number;
+  /** Receive bounded progress events for async workers and agents. */
+  onProgress?: (event: NotulicProgressEvent) => void;
 }
+
+export type NotulicProgressEvent =
+  | { stage: "preparing" }
+  | { stage: "transcribing"; currentChunk: number; totalChunks: number; provider: string }
+  | { stage: "generating_notes"; model: string }
+  | { stage: "generating_pdf" }
+  | { stage: "completed" };
 
 const MAX_INPUT_BYTES = 10 * 1024 ** 3;
 const MIN_FREE_BYTES_FOR_LARGE_MEDIA = 12 * 1024 ** 3;
@@ -50,11 +62,11 @@ const MIN_FREE_BYTES_FOR_LARGE_MEDIA = 12 * 1024 ** 3;
 function preflightLargeMedia(mediaPath: string): void {
   const size = fs.statSync(mediaPath).size;
   if (size > MAX_INPUT_BYTES) throw new Error("Input exceeds Notulic's supported 10 GB maximum.");
-  if (size >= 1024 ** 3) {
-    const free = execFileSync("df", ["-Pk", path.dirname(mediaPath)], { encoding: "utf8" }).trim().split("\n").at(-1)?.trim().split(/\s+/)[3];
-    if (!free || Number(free) * 1024 < MIN_FREE_BYTES_FOR_LARGE_MEDIA) {
-      throw new Error("Insufficient free disk for large-media processing. At least 12 GB free is required.");
-    }
+  const minimumFreeBytes = getResourceLimits().minFreeDiskGb * 1024 ** 3;
+  const free = execFileSync("df", ["-Pk", path.dirname(mediaPath)], { encoding: "utf8" }).trim().split("\n").at(-1)?.trim().split(/\s+/)[3];
+  const required = size >= 1024 ** 3 ? Math.max(MIN_FREE_BYTES_FOR_LARGE_MEDIA, minimumFreeBytes) : minimumFreeBytes;
+  if (!free || Number(free) * 1024 < required) {
+    throw new Error(`Insufficient free disk. At least ${Math.ceil(required / 1024 ** 3)} GB free is required.`);
   }
 }
 
@@ -141,22 +153,15 @@ export async function processNotulicMedia(options: NotulicCoreOptions): Promise<
   const startTime = Date.now();
   const apiKey = options.apiKey || getApiKey() || process.env.GEMINI_API_KEY;
 
-  if (!apiKey) {
-    return {
-      success: false,
-      requiresApiKey: true,
-      recordingName: "unknown",
-      outputDir: options.outputDir || "",
-      files: {},
-      durationSeconds: 0,
-      error: "GEMINI_API_KEY_REQUIRED: Please request the user or environment for a valid GEMINI_API_KEY before processing."
-    };
-  }
-
   let mediaPath: string;
   let recordingName = "notulic_session";
+  let cleanupSlides = () => {};
+  let releaseJob = () => {};
 
   try {
+    releaseJob = acquireJobLock();
+    pruneCache();
+    options.onProgress?.({ stage: "preparing" });
     // 1. Resolve media file or download link
     if (isUrl(options.input)) {
       const downloadRes = await downloadMediaFromUrl(options.input, { downloadVideo: true });
@@ -180,7 +185,6 @@ export async function processNotulicMedia(options: NotulicCoreOptions): Promise<
 
     // 2. Validate slides and convert PowerPoint decks locally to a PDF that Gemini can read.
     let slidesPath = options.slides;
-    let cleanupSlides = () => {};
     if (slidesPath) {
       slidesPath = path.resolve(slidesPath);
       if (!fs.existsSync(slidesPath)) {
@@ -225,37 +229,83 @@ export async function processNotulicMedia(options: NotulicCoreOptions): Promise<
     // This keeps a 90+ minute recording from requiring one huge model response.
     // Notes default to transcript-first, avoiding a second full-media multimodal request.
     // Full-media notes remain available for explicit visual analysis or subtitle generation.
-    const notesFromTranscript = options.notesFromTranscript !== false && runTranskrip;
-    let aiOutputs: GenerateAllOutputsResult = (!notesFromTranscript && runNotulen) || runSubtitle
+    const notesFromTranscript = options.notesFromTranscript !== false && runNotulen;
+    let aiOutputs: GenerateAllOutputsResult = !notesFromTranscript && runNotulen
       ? await generateAllOutputs(
-          apiKey,
+          apiKey || (() => { throw new Error("GEMINI_API_KEY is required for --notes-from-media."); })(),
           mediaPath,
           slidesPath,
-          { notulen: !notesFromTranscript && runNotulen, transkrip: false, subtitle: runSubtitle },
-          { aiMode: options.aiMode, visualContext: options.visualContext || "video_frames" }
+          { notulen: true, transkrip: false, subtitle: false },
+          {
+            aiMode: options.aiMode,
+            visualContext: options.visualContext || "video_frames",
+            modelName: options.modelName,
+          }
         )
       : { notulen: "", transkrip: "", subtitle: "" };
 
     let transcriptText = "";
-    if (runTranskrip) {
+    let transcriptSegments: TranscriptSegment[] = [];
+    let sttUsage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+    let sttCostUsd = 0;
+    let sttCacheHit = false;
+    let sttProviderUsed: string = getSttProvider();
+    let sttModelUsed: string = getSttModel();
+    const needTranscript = runTranskrip || runSubtitle || notesFromTranscript;
+    if (needTranscript) {
       const chunkMinutes = options.transcriptChunkMinutes ?? 15;
-      const chunks = splitAudioForTranscript(mediaPath, chunkMinutes);
-      try {
-        const transcriptParts: string[] = [];
-        for (let index = 0; index < chunks.files.length; index += 1) {
-          console.log(`[Notulic Core] Transcribing part ${index + 1}/${chunks.files.length}...`);
-          const part = await generateAllOutputs(
-            apiKey,
-            chunks.files[index],
-            undefined,
-            { notulen: false, transkrip: true, subtitle: false },
-            { aiMode: options.aiMode }
-          );
-          transcriptParts.push(part.transkrip.trim());
+      const sttProvider = getSttProvider();
+      const sttModel = getSttModel();
+      const sttCacheModel = getSttCacheModel();
+      const sourceHash = hashFile(mediaPath);
+      const cacheDir = getTranscriptCacheDir(sourceHash, sttProvider, sttCacheModel, chunkMinutes);
+      const transcriptCache = path.join(cacheDir, "transcript.json");
+      let cached: any;
+      if (fs.existsSync(transcriptCache)) {
+        try {
+          cached = JSON.parse(fs.readFileSync(transcriptCache, "utf8"));
+          if (!String(cached.text || "").trim()) throw new Error("empty transcript");
+        } catch {
+          fs.rmSync(transcriptCache, { force: true });
+          console.warn("[Notulic Core] Ignoring invalid transcript cache entry.");
         }
-        transcriptText = transcriptParts.filter(Boolean).join("\n\n");
-      } finally {
-        fs.rmSync(chunks.dir, { recursive: true, force: true });
+      }
+      if (cached) {
+        transcriptText = String(cached.text || "");
+        transcriptSegments = Array.isArray(cached.segments) ? cached.segments : [];
+        sttProviderUsed = String(cached.provider || sttProvider);
+        sttModelUsed = String(cached.model || sttModel);
+        sttCacheHit = true;
+        console.log(`[Notulic Core] Using cached ${sttProvider} transcript (${sourceHash.slice(0, 12)}).`);
+      } else {
+        const chunks = splitAudioForTranscript(mediaPath, chunkMinutes);
+        try {
+          const transcriptParts: string[] = [];
+          const providers = new Set<string>();
+          const models = new Set<string>();
+          for (let index = 0; index < chunks.files.length; index += 1) {
+            console.log(`[Notulic Core] Transcribing part ${index + 1}/${chunks.files.length} via ${sttProvider}...`);
+            options.onProgress?.({ stage: "transcribing", currentChunk: index + 1, totalChunks: chunks.files.length, provider: sttProvider });
+            const part: TranscriptionResult = await transcribeAudio(chunks.files[index], options.aiMode);
+            providers.add(part.provider);
+            models.add(part.model);
+            transcriptParts.push(part.text.trim());
+            transcriptSegments.push(...offsetSegments(part.segments, index * chunkMinutes * 60));
+            sttUsage.promptTokens += part.usage?.promptTokens || 0;
+            sttUsage.completionTokens += part.usage?.completionTokens || 0;
+            sttUsage.totalTokens += part.usage?.totalTokens || 0;
+            sttCostUsd += part.costUsd || 0;
+          }
+          sttProviderUsed = [...providers].join("+") || sttProvider;
+          sttModelUsed = [...models].join("+") || sttModel;
+          transcriptText = transcriptParts.filter(Boolean).join("\n\n");
+          fs.writeFileSync(transcriptCache, JSON.stringify({
+            sourceHash, provider: sttProviderUsed, model: sttModelUsed, cacheModel: sttCacheModel, chunkMinutes,
+            text: transcriptText, segments: transcriptSegments, usage: sttUsage, costUsd: sttCostUsd,
+          }, null, 2), { mode: 0o600 });
+        } finally {
+          fs.rmSync(chunks.dir, { recursive: true, force: true });
+        }
       }
     }
 
@@ -268,12 +318,15 @@ export async function processNotulicMedia(options: NotulicCoreOptions): Promise<
       : [];
 
     if (runNotulen && notesFromTranscript) {
-      aiOutputs.notulen = await generateNotulenFromTranscript(
-        apiKey,
+      options.onProgress?.({ stage: "generating_notes", model: options.modelName || getNotesModel() });
+      const notes = await generateNotulenFromTranscript(
+        options.apiKey,
         transcriptText,
         slidesPath,
-        { aiMode: options.aiMode, visualContextPaths }
+        { aiMode: options.aiMode, visualContextPaths, modelName: options.modelName }
       );
+      aiOutputs.notulen = notes.text;
+      aiOutputs.usage = notes.usage;
     }
 
     // 5. Output directory was prepared before transcription so screenshots can be reused.
@@ -288,6 +341,7 @@ export async function processNotulicMedia(options: NotulicCoreOptions): Promise<
 
       const notulenPdfPath = path.join(outputDir, "notulen.pdf");
       try {
+        options.onProgress?.({ stage: "generating_pdf" });
         await convertMarkdownToPdf(aiOutputs.notulen, notulenPdfPath);
         if (fs.existsSync(notulenPdfPath)) {
           resultFiles.notulenPdf = notulenPdfPath;
@@ -303,9 +357,10 @@ export async function processNotulicMedia(options: NotulicCoreOptions): Promise<
       resultFiles.transkripTxt = transkripTxtPath;
     }
 
-    if (runSubtitle && aiOutputs.subtitle) {
+    const localSubtitle = transcriptSegments.length > 0 ? segmentsToSrt(transcriptSegments) : "";
+    if (runSubtitle && (localSubtitle || aiOutputs.subtitle)) {
       const subtitleSrtPath = path.join(outputDir, "subtitle.srt");
-      fs.writeFileSync(subtitleSrtPath, aiOutputs.subtitle, "utf-8");
+      fs.writeFileSync(subtitleSrtPath, localSubtitle || aiOutputs.subtitle, "utf-8");
       resultFiles.subtitleSrt = subtitleSrtPath;
     }
 
@@ -318,8 +373,14 @@ export async function processNotulicMedia(options: NotulicCoreOptions): Promise<
     }
 
     const durationSeconds = Math.round((Date.now() - startTime) / 1000);
-    const modelUsed = options.modelName || getModelName();
-    const cost = aiOutputs.usage ? calculateCost(modelUsed, aiOutputs.usage) : undefined;
+    const modelUsed = options.modelName || getNotesModel();
+    const notesCost = aiOutputs.usage ? calculateCost(modelUsed, aiOutputs.usage) : undefined;
+    const totalUsage: TokenUsage = {
+      promptTokens: sttUsage.promptTokens + (aiOutputs.usage?.promptTokens || 0),
+      completionTokens: sttUsage.completionTokens + (aiOutputs.usage?.completionTokens || 0),
+      totalTokens: sttUsage.totalTokens + (aiOutputs.usage?.totalTokens || 0),
+    };
+    const totalCostUsd = sttCostUsd + (notesCost?.totalCostUsd || 0);
 
     // 8. Save process.json
     const processLog = {
@@ -328,25 +389,39 @@ export async function processNotulicMedia(options: NotulicCoreOptions): Promise<
       slidesPath: slidesPath || null,
       model: modelUsed,
       durationSeconds,
-      tokenUsage: aiOutputs.usage || null,
-      cost: cost || null,
+      stages: {
+        stt: needTranscript
+          ? {
+              provider: sttProviderUsed,
+              model: sttModelUsed,
+              cacheHit: sttCacheHit,
+              tokenUsage: sttUsage,
+              costUsd: sttCostUsd,
+              costKnown: sttCacheHit || !sttProviderUsed.includes("deepgram"),
+            }
+          : null,
+        notes: { model: modelUsed, tokenUsage: aiOutputs.usage || null, cost: notesCost || null },
+      },
+      tokenUsage: totalUsage,
+      cost: { totalCostUsd },
       files: resultFiles
     };
     const processJsonPath = path.join(outputDir, "process.json");
     fs.writeFileSync(processJsonPath, JSON.stringify(processLog, null, 2), "utf-8");
     resultFiles.processJson = processJsonPath;
+    options.onProgress?.({ stage: "completed" });
 
     return {
       success: true,
       recordingName,
       outputDir,
       files: resultFiles,
-      tokenUsage: aiOutputs.usage,
-      costUsd: cost ? {
-        inputCostUsd: cost.inputCostUsd,
-        outputCostUsd: cost.outputCostUsd,
-        totalCostUsd: cost.totalCostUsd
-      } : undefined,
+      tokenUsage: totalUsage,
+      costUsd: {
+        inputCostUsd: notesCost?.inputCostUsd || 0,
+        outputCostUsd: notesCost?.outputCostUsd || 0,
+        totalCostUsd,
+      },
       durationSeconds
     };
   } catch (err: any) {
@@ -359,5 +434,8 @@ export async function processNotulicMedia(options: NotulicCoreOptions): Promise<
       durationSeconds,
       error: err?.message || String(err)
     };
+  } finally {
+    cleanupSlides();
+    releaseJob();
   }
 }

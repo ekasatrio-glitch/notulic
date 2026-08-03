@@ -2,6 +2,7 @@ import chalk from "chalk";
 import { loadConfig, saveConfig } from "../utils/config.js";
 
 export function configCommand(action: string, keyValue?: string): void {
+  const isSecret = (key: string) => /(KEY|TOKEN|SECRET|PASSWORD)/i.test(key);
   if (action === "set") {
     if (!keyValue || !keyValue.includes("=")) {
       console.error(chalk.red("Error: Use format KEY=VALUE"));
@@ -23,7 +24,7 @@ export function configCommand(action: string, keyValue?: string): void {
       const value = (config as Record<string, string>)[keyValue];
       if (value) {
         // Mask API keys
-        const display = keyValue.includes("KEY")
+        const display = isSecret(keyValue)
           ? value.slice(0, 4) + "..." + value.slice(-4)
           : value;
         console.log(`${keyValue}=${display}`);
@@ -37,7 +38,7 @@ export function configCommand(action: string, keyValue?: string): void {
         console.log(chalk.dim("  No configuration set.\n"));
       } else {
         entries.forEach(([k, v]) => {
-          const display = k.includes("KEY")
+          const display = isSecret(k)
             ? String(v).slice(0, 4) + "..." + String(v).slice(-4)
             : v;
           console.log(`  ${k}=${display}`);

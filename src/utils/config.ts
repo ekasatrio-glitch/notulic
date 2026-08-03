@@ -34,8 +34,16 @@ export function loadConfig(): AppConfig {
 }
 
 export function saveConfig(config: AppConfig): void {
-  fs.mkdirSync(CONFIG_DIR, { recursive: true });
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2));
+  fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  fs.chmodSync(CONFIG_DIR, 0o700);
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(config, null, 2), { mode: 0o600 });
+  fs.chmodSync(CONFIG_FILE, 0o600);
+}
+
+function getSetting(key: keyof AppConfig): string | undefined {
+  const env = process.env[key];
+  if (env) return env;
+  return loadConfig()[key];
 }
 
 export function getApiKey(): string | undefined {
@@ -94,3 +102,61 @@ export function getModelName(): string {
   return cfg.MODEL_NAME || "gemini-3.5-flash";
 }
 
+export function getSttProvider(): "xai" | "gemini" {
+  return getSetting("STT_PROVIDER") === "xai" ? "xai" : "gemini";
+}
+
+export function getSttApiKey(): string | undefined {
+  return getSetting("STT_API_KEY") || process.env.XAI_API_KEY || getApiKey();
+}
+
+export function getSttBaseUrl(): string {
+  return (getSetting("STT_BASE_URL") || "https://api.x.ai/v1").replace(/\/$/, "");
+}
+
+export function getSttModel(): string {
+  return getSttProvider() === "xai" ? "xai-stt" : getSetting("STT_MODEL") || getModelName();
+}
+
+export function getDeepgramApiKey(): string | undefined {
+  return getSetting("DEEPGRAM_API_KEY");
+}
+
+export function getDeepgramBaseUrl(): string {
+  return (getSetting("DEEPGRAM_BASE_URL") || "https://api.deepgram.com/v1").replace(/\/$/, "");
+}
+
+export function getDeepgramModel(): string {
+  return getSetting("DEEPGRAM_MODEL") || "nova-3";
+}
+
+export function getDeepgramLanguage(): string {
+  return getSetting("DEEPGRAM_LANGUAGE") || "id";
+}
+
+export function getSttCacheModel(): string {
+  const primary = getSttModel();
+  return getSttProvider() === "xai" && getDeepgramApiKey()
+    ? `${primary}+deepgram:${getDeepgramModel()}:${getDeepgramLanguage()}`
+    : primary;
+}
+
+export function getNotesApiKey(): string | undefined {
+  return getSetting("NOTES_API_KEY") || process.env.XAI_API_KEY || getApiKey();
+}
+
+export function getNotesBaseUrl(): string | undefined {
+  return getSetting("NOTES_BASE_URL") || getApiBaseUrl();
+}
+
+export function getNotesModel(): string {
+  return getSetting("NOTES_MODEL") || getModelName();
+}
+
+export function getResourceLimits() {
+  return {
+    cacheMaxGb: Number(getSetting("CACHE_MAX_GB") || 10),
+    cacheTtlDays: Number(getSetting("CACHE_TTL_DAYS") || 7),
+    minFreeDiskGb: Number(getSetting("MIN_FREE_DISK_GB") || 8),
+  };
+}

@@ -5,6 +5,8 @@ import { URL } from 'node:url';
 import { processNotulicMedia } from '../core/index.js';
 
 const PORT = parseInt(process.env.SERVER_PORT || '3000', 10);
+const HOST = process.env.SERVER_HOST || '127.0.0.1';
+const MAX_BODY_BYTES = 1024 * 1024;
 
 /**
  * Reads JSON or form-urlencoded request body
@@ -13,6 +15,11 @@ async function getRequestBody(req: http.IncomingMessage): Promise<any> {
   return new Promise((resolve, reject) => {
     let body = '';
     req.on('data', chunk => {
+      if (Buffer.byteLength(body) + chunk.length > MAX_BODY_BYTES) {
+        reject(new Error('Request body exceeds 1 MB limit.'));
+        req.destroy();
+        return;
+      }
       body += chunk.toString();
     });
     req.on('end', () => {
@@ -112,8 +119,8 @@ export function startServer(port = PORT) {
     }
   });
 
-  server.listen(port, () => {
-    console.log(`🚀 Notulic Core Server running on http://localhost:${port}`);
+  server.listen(port, HOST, () => {
+    console.log(`🚀 Notulic Core Server running on http://${HOST}:${port}`);
   });
 
   return server;

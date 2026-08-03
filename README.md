@@ -104,6 +104,74 @@ node dist/index.js config set GDRIVE_FOLDER_ID=your_target_google_drive_folder_i
 node dist/index.js config set GDRIVE_AUTO_UPLOAD=true
 ```
 
+### Konfigurasi Hemat Token untuk VPS Kecil
+
+Untuk VPS 2 vCPU / 2 GB RAM, gunakan satu job pada satu waktu, xAI Speech-to-Text untuk audio, lalu model text-only untuk notulen. xAI mencantumkan harga STT REST sekitar `$0.10/jam`; saldo `$9` secara teoritis cukup untuk sekitar 90 jam audio, di luar biaya model Grok untuk notulen.
+
+```bash
+# Speech-to-Text xAI resmi menggunakan endpoint /v1/stt tanpa parameter model.
+notulic config set STT_PROVIDER=xai
+notulic config set STT_API_KEY=xai-your-key
+notulic config set STT_BASE_URL=https://api.x.ai/v1
+
+# Fallback otomatis ketika saldo/quota/rate-limit xAI tidak tersedia
+notulic config set DEEPGRAM_API_KEY=your-deepgram-key
+notulic config set DEEPGRAM_BASE_URL=https://api.deepgram.com/v1
+notulic config set DEEPGRAM_MODEL=nova-3
+notulic config set DEEPGRAM_LANGUAGE=id
+
+# Notulen text-only langsung melalui xAI
+notulic config set NOTES_API_KEY=xai-your-key
+notulic config set NOTES_BASE_URL=https://api.x.ai/v1
+notulic config set NOTES_MODEL=grok-4.3
+```
+
+Atau arahkan tahap notulen ke 9Router lokal:
+
+```bash
+notulic config set NOTES_BASE_URL=http://127.0.0.1:20128/v1
+notulic config set NOTES_MODEL=your-9router-text-model
+notulic config set NOTES_API_KEY=your-router-key-if-required
+```
+
+Jangan mengirim audio melalui endpoint chat 9Router. Audio diproses oleh endpoint STT xAI; 9Router hanya menerima transkrip teks. Langganan ChatGPT Plus juga tidak sama dengan kredit OpenAI API.
+
+Jika `DEEPGRAM_API_KEY` dikonfigurasi, Notulic otomatis berpindah dari xAI ke Deepgram ketika xAI mengembalikan error saldo/quota/rate-limit (`402`, `429`, atau `403` terkait billing). Deepgram menggunakan `nova-3`, `language=id`, smart formatting, dan timestamp kata untuk subtitle lokal. Error autentikasi atau audio rusak tidak memicu fallback agar masalah konfigurasi tidak tersembunyi dan dua provider tidak ditagih tanpa alasan. Karena response Deepgram tidak menyertakan biaya tagihan, `process.json` menandai tahap tersebut dengan `costKnown: false`; periksa dashboard Deepgram untuk biaya aktual.
+
+Pipeline hemat:
+
+```text
+video/audio → FFmpeg chunk AAC 16 kHz mono → xAI STT
+           → transcript cache SHA-256 → transkrip.txt + subtitle.srt lokal
+           → satu request text-only → notulen.md → PDF lokal
+```
+
+Setiap transkrip di-cache berdasarkan hash isi media, provider, model, dan ukuran chunk. Mengulang pembuatan notulen tidak mentranskripsikan media lagi. `process.json` mencatat biaya dan token per tahap.
+
+Contoh Core CLI:
+
+```bash
+node --max-old-space-size=768 dist/core/cli.js \
+  --input lecture.mp4 \
+  --stt-provider xai \
+  --notes-base-url https://api.x.ai/v1 \
+  --notes-model grok-4.3 \
+  --subtitle \
+  --no-screenshots
+```
+
+Periksa dependency dan konfigurasi tanpa mengirim request API:
+
+```bash
+notulic-core doctor
+```
+
+Untuk VPS kecil, jalankan dengan `node --max-old-space-size=768`, pertahankan minimal 8 GB ruang kosong, dan jangan menjalankan dua job bersamaan. Cache default maksimal 10 GB dan file yang lebih tua dari 7 hari dibersihkan otomatis.
+
+### Integrasi Hermes Agent melalui MCP
+
+Notulic menyediakan MCP stdio resmi dengan job asynchronous persisten untuk rekaman panjang dan akses Telegram. Tool yang tersedia adalah `notulic_start_job`, `notulic_get_status`, `notulic_get_result`, `notulic_cancel_job`, dan `notulic_doctor`. Worker media berjalan terpisah dari proses MCP sehingga tidak terhenti ketika koneksi MCP direcycle. Konfigurasi lengkap Hermes, pembatasan path, secret, recovery, dan contoh Telegram tersedia di [`AGENT_GUIDE.md`](./AGENT_GUIDE.md).
+
 ---
 
 ## ☁️ Integrasi Google Drive (Auto-Upload per Folder)
