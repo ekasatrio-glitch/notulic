@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { getConfigDir } from "../utils/config.js";
 import type { NotulicCoreOptions, NotulicCoreResult, NotulicProgressEvent } from "./index.js";
 
-export type JobStatus = "queued" | "preparing" | "transcribing" | "generating_notes" | "generating_pdf" | "completed" | "failed" | "cancelled";
+export type JobStatus = "queued" | "preparing" | "transcribing" | "analyzing_visuals" | "generating_notes" | "generating_pdf" | "completed" | "failed" | "cancelled";
 
 export interface NotulicJob {
   id: string;
@@ -41,7 +41,7 @@ export interface StartJobInput {
 function jobsDir(): string {
   return path.join(process.env.NOTULIC_STATE_DIR || getConfigDir(), "jobs");
 }
-const ACTIVE_STATUSES = new Set<JobStatus>(["queued", "preparing", "transcribing", "generating_notes", "generating_pdf"]);
+const ACTIVE_STATUSES = new Set<JobStatus>(["queued", "preparing", "transcribing", "analyzing_visuals", "generating_notes", "generating_pdf"]);
 
 function ensureJobsDir(): void {
   fs.mkdirSync(jobsDir(), { recursive: true, mode: 0o700 });

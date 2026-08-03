@@ -7,6 +7,7 @@ import {
   getDeepgramApiKey, getDeepgramLanguage, getDeepgramModel,
   getNotesApiKey, getNotesBaseUrl, getNotesModel, getResourceLimits,
   getSttApiKey, getSttBaseUrl, getSttModel, getSttProvider,
+  getVisionApiKey, getVisionBaseUrl, getVisionModel,
 } from "../utils/config.js";
 import { spawnSync } from "node:child_process";
 
@@ -24,6 +25,9 @@ program.command("doctor").description("Check efficient VPS provider and resource
   console.log(`STT model        : ${sttModel || `ERROR: ${sttError}`}`);
   console.log(`STT API key      : ${getSttApiKey() ? "configured" : "missing"}`);
   console.log(`Deepgram fallback: ${getDeepgramApiKey() ? `${getDeepgramModel()} / ${getDeepgramLanguage()}` : "disabled"}`);
+  console.log(`Vision provider  : Gemini ${getVisionModel()}`);
+  console.log(`Vision endpoint  : ${getVisionBaseUrl() || "Gemini direct"}`);
+  console.log(`Vision API key   : ${getVisionApiKey() ? "configured" : "missing"}`);
   console.log(`Notes endpoint   : ${getNotesBaseUrl() || "Gemini direct"}`);
   console.log(`Notes model      : ${getNotesModel()}`);
   console.log(`Notes API key    : ${getNotesApiKey() ? "configured" : "missing"}`);

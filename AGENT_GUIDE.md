@@ -11,6 +11,7 @@ Hermes/Telegram -> MCP stdio -> persistent job -> detached worker
                                       |              |
                                       |              +-> xAI STT
                                       |                  Deepgram fallback
+                                      |                  Gemini visual analysis
                                       |                  DeepSeek text-only notes
                                       +-> status/result files
 ```
@@ -52,6 +53,7 @@ Use dedicated roots and run Hermes/Notulic as a non-root user:
 /srv/notulic/inbox           approved local inputs
 /srv/notulic/output          generated deliverables
 /srv/notulic/state           persistent async job state
+/srv/notulic/cache           transcript and visual-context cache
 ~/.notulic/cache             transcript cache
 ```
 
@@ -64,6 +66,7 @@ Rotate every key previously exposed in chat. Store new keys in `~/.hermes/.env` 
 ```bash
 NOTULIC_XAI_API_KEY=replace-me
 NOTULIC_DEEPGRAM_API_KEY=replace-me
+NOTULIC_GEMINI_API_KEY=replace-me
 NOTULIC_DEEPSEEK_API_KEY=replace-me
 ```
 
@@ -96,6 +99,7 @@ mcp_servers:
       resources: false
     env:
       NOTULIC_STATE_DIR: "/srv/notulic/state"
+      NOTULIC_CACHE_DIR: "/srv/notulic/cache"
       NOTULIC_INPUT_ROOTS: "/srv/notulic/inbox"
       NOTULIC_OUTPUT_ROOT: "/srv/notulic/output"
       NOTULIC_ALLOWED_URL_HOSTS: "youtube.com,www.youtube.com,youtu.be"
@@ -106,6 +110,8 @@ mcp_servers:
       DEEPGRAM_BASE_URL: "https://api.deepgram.com/v1"
       DEEPGRAM_MODEL: "nova-3"
       DEEPGRAM_LANGUAGE: "id"
+      VISION_API_KEY: "${NOTULIC_GEMINI_API_KEY}"
+      VISION_MODEL: "your-gemini-flash-model-with-image-and-pdf-support"
       NOTES_API_KEY: "${NOTULIC_DEEPSEEK_API_KEY}"
       NOTES_BASE_URL: "https://api.deepseek.com"
       NOTES_MODEL: "deepseek-v4-flash"
@@ -162,6 +168,8 @@ screenshots_perubahan_slide.pdf    optional
 ```
 
 The spoken transcript is the primary source for notes. Clinical stories, practical experience, examples, warnings, and Q&A remain mandatory even when absent from slides.
+
+DeepSeek is text-only in this pipeline. Slide PDFs and screenshots are sent only to Gemini Vision. Gemini returns structured visual text, which is cached and appended to the transcript prompt. DeepSeek never receives image URLs, PDF binary, audio, or base64.
 
 ## Troubleshooting
 

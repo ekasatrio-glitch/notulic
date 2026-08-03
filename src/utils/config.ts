@@ -141,6 +141,18 @@ export function getSttCacheModel(): string {
     : primary;
 }
 
+export function getVisionApiKey(): string | undefined {
+  return getSetting("VISION_API_KEY") || process.env.GEMINI_API_KEY || getApiKey();
+}
+
+export function getVisionBaseUrl(): string | undefined {
+  return getSetting("VISION_BASE_URL");
+}
+
+export function getVisionModel(): string {
+  return getSetting("VISION_MODEL") || getModelName();
+}
+
 export function getNotesApiKey(): string | undefined {
   return getSetting("NOTES_API_KEY") || process.env.XAI_API_KEY || getApiKey();
 }

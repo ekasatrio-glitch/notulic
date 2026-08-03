@@ -127,9 +127,10 @@ test("text-only notes route transcript to OpenAI-compatible endpoint", async () 
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Test server failed");
   try {
-    const result = await generateNotulenFromTranscript("test-key", "Transkrip kuliah", undefined, {
+    const result = await generateNotulenFromTranscript("test-key", "Transkrip kuliah", {
       baseUrl: `http://127.0.0.1:${address.port}/9router/v1`,
       modelName: "grok-test",
+      visualContextText: "Slide menjelaskan dukungan psikososial.",
     });
     assert.equal(result.text, "Catatan ringkas");
     assert.equal(result.usage?.totalTokens, 110);
@@ -139,7 +140,10 @@ test("text-only notes route transcript to OpenAI-compatible endpoint", async () 
     assert.match(serialized, /SPOKEN-CONTENT COMPLETENESS/);
     assert.match(serialized, /clinical experiences, patient stories\/cases/);
     assert.match(serialized, /Slides are supplemental context only/);
+    assert.match(serialized, /START_VISUAL_CONTEXT/);
+    assert.match(serialized, /dukungan psikososial/);
     assert.doesNotMatch(serialized, /input_audio|base64/);
+    assert.doesNotMatch(serialized, /image_url|application\/pdf/);
   } finally {
     server.close();
   }
@@ -163,7 +167,7 @@ test("DeepSeek notes disable thinking and prohibit invented clinical outcomes", 
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Test server failed");
   try {
-    await generateNotulenFromTranscript("test-key", "Keluarga mendapat penjelasan.", undefined, {
+    await generateNotulenFromTranscript("test-key", "Keluarga mendapat penjelasan.", {
       baseUrl: `http://127.0.0.1:${address.port}`,
       modelName: "deepseek-v4-flash",
     });

@@ -143,8 +143,11 @@ Pipeline hemat:
 ```text
 video/audio → FFmpeg chunk AAC 16 kHz mono → xAI STT
            → transcript cache SHA-256 → transkrip.txt + subtitle.srt lokal
-           → satu request text-only → notulen.md → PDF lokal
+slide/screenshot → Gemini Vision → cache konteks visual teks
+transkrip + konteks visual teks → DeepSeek/text-only notes → notulen.md → PDF lokal
 ```
+
+Provider notes seperti DeepSeek tidak pernah menerima screenshot, PDF, audio, atau base64. Jika slide PDF atau screenshot diaktifkan, Gemini Vision menganalisis visual terlebih dahulu dan hasil teksnya di-cache berdasarkan SHA-256 isi file, model, dan versi prompt. Transkrip tetap menjadi sumber utama; visual hanya melengkapi.
 
 Setiap transkrip di-cache berdasarkan hash isi media, provider, model, dan ukuran chunk. Mengulang pembuatan notulen tidak mentranskripsikan media lagi. `process.json` mencatat biaya dan token per tahap.
 

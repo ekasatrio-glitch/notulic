@@ -3,6 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { getConfigDir, getResourceLimits } from "./config.js";
 
+function cacheRoot(): string {
+  return process.env.NOTULIC_CACHE_DIR || path.join(getConfigDir(), "cache");
+}
+
 export function hashFile(filePath: string): string {
   const hash = crypto.createHash("sha256");
   const fd = fs.openSync(filePath, "r");
@@ -21,9 +25,17 @@ export function hashFile(filePath: string): string {
 
 export function getTranscriptCacheDir(sourceHash: string, provider: string, model: string, chunkMinutes: number): string {
   const key = crypto.createHash("sha256").update(`${sourceHash}:${provider}:${model}:${chunkMinutes}`).digest("hex");
-  const dir = path.join(getConfigDir(), "cache", "transcripts", key);
+  const dir = path.join(cacheRoot(), "transcripts", key);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
+}
+
+export function getVisualCacheFile(filePaths: string[], model: string, promptVersion: string): string {
+  const hash = crypto.createHash("sha256").update(`${model}:${promptVersion}`);
+  for (const filePath of filePaths) hash.update(`:${hashFile(filePath)}`);
+  const dir = path.join(cacheRoot(), "visual-context");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return path.join(dir, `${hash.digest("hex")}.json`);
 }
 
 function directorySize(root: string): number {
@@ -39,7 +51,7 @@ function directorySize(root: string): number {
 }
 
 export function pruneCache(): void {
-  const root = path.join(getConfigDir(), "cache");
+  const root = cacheRoot();
   if (!fs.existsSync(root)) return;
   const { cacheMaxGb, cacheTtlDays } = getResourceLimits();
   const cutoff = Date.now() - cacheTtlDays * 86400_000;

@@ -4,12 +4,13 @@ import os from "node:os";
 import { execFileSync } from "node:child_process";
 import { generateAllOutputs, generateNotulenFromTranscript, type GenerateAllOutputsResult, type TokenUsage } from "../services/ai.js";
 import { transcribeAudio, offsetSegments, segmentsToSrt, type TranscriptSegment, type TranscriptionResult } from "../services/stt.js";
+import { analyzeVisualContext } from "../services/vision.js";
 import { isUrl, downloadMediaFromUrl } from "../utils/downloader.js";
 import { convertMarkdownToPdf } from "../utils/pdfConverter.js";
 import { createScreenshotPdf } from "../utils/screenshotPdf.js";
 import { isVideoFile } from "../utils/media.js";
 import { calculateCost } from "../utils/pricing.js";
-import { getApiKey, getNotesModel, getResourceLimits, getSttCacheModel, getSttModel, getSttProvider } from "../utils/config.js";
+import { getApiKey, getNotesModel, getResourceLimits, getSttCacheModel, getSttModel, getSttProvider, getVisionModel } from "../utils/config.js";
 import { acquireJobLock } from "../utils/jobControl.js";
 import { getTranscriptCacheDir, hashFile, pruneCache } from "../utils/cache.js";
 import type { AiOptimizationMode } from "../services/aiOptimizer.js";
@@ -52,6 +53,7 @@ export interface NotulicCoreOptions {
 export type NotulicProgressEvent =
   | { stage: "preparing" }
   | { stage: "transcribing"; currentChunk: number; totalChunks: number; provider: string }
+  | { stage: "analyzing_visuals"; model: string }
   | { stage: "generating_notes"; model: string }
   | { stage: "generating_pdf" }
   | { stage: "completed" };
@@ -230,6 +232,9 @@ export async function processNotulicMedia(options: NotulicCoreOptions): Promise<
     // Notes default to transcript-first, avoiding a second full-media multimodal request.
     // Full-media notes remain available for explicit visual analysis or subtitle generation.
     const notesFromTranscript = options.notesFromTranscript !== false && runNotulen;
+    if (!notesFromTranscript && runNotulen && (options.modelName || getNotesModel()).toLowerCase().startsWith("deepseek-")) {
+      throw new Error("DeepSeek notes are text-only. Use transcript-first notes; Gemini Vision will analyze slides/screenshots separately.");
+    }
     let aiOutputs: GenerateAllOutputsResult = !notesFromTranscript && runNotulen
       ? await generateAllOutputs(
           apiKey || (() => { throw new Error("GEMINI_API_KEY is required for --notes-from-media."); })(),
@@ -317,13 +322,26 @@ export async function processNotulicMedia(options: NotulicCoreOptions): Promise<
       ? extractVisualContextFrames(mediaPath, outputDir, options.screenshotSceneThreshold ?? 0.12)
       : [];
 
+    let visualText = "";
+    let visualUsage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+    let visualCacheHit = false;
+    let visualAnalyzed = false;
+    const visualInputs = [...(slidesPath ? [slidesPath] : []), ...visualContextPaths];
+    if (runNotulen && notesFromTranscript && visualInputs.length > 0) {
+      options.onProgress?.({ stage: "analyzing_visuals", model: getVisionModel() });
+      const visual = await analyzeVisualContext(visualInputs);
+      visualText = visual.text;
+      visualUsage = visual.usage || visualUsage;
+      visualCacheHit = visual.cacheHit;
+      visualAnalyzed = true;
+    }
+
     if (runNotulen && notesFromTranscript) {
       options.onProgress?.({ stage: "generating_notes", model: options.modelName || getNotesModel() });
       const notes = await generateNotulenFromTranscript(
         options.apiKey,
         transcriptText,
-        slidesPath,
-        { aiMode: options.aiMode, visualContextPaths, modelName: options.modelName }
+        { aiMode: options.aiMode, visualContextText: visualText, modelName: options.modelName }
       );
       aiOutputs.notulen = notes.text;
       aiOutputs.usage = notes.usage;
@@ -376,9 +394,9 @@ export async function processNotulicMedia(options: NotulicCoreOptions): Promise<
     const modelUsed = options.modelName || getNotesModel();
     const notesCost = aiOutputs.usage ? calculateCost(modelUsed, aiOutputs.usage) : undefined;
     const totalUsage: TokenUsage = {
-      promptTokens: sttUsage.promptTokens + (aiOutputs.usage?.promptTokens || 0),
-      completionTokens: sttUsage.completionTokens + (aiOutputs.usage?.completionTokens || 0),
-      totalTokens: sttUsage.totalTokens + (aiOutputs.usage?.totalTokens || 0),
+      promptTokens: sttUsage.promptTokens + visualUsage.promptTokens + (aiOutputs.usage?.promptTokens || 0),
+      completionTokens: sttUsage.completionTokens + visualUsage.completionTokens + (aiOutputs.usage?.completionTokens || 0),
+      totalTokens: sttUsage.totalTokens + visualUsage.totalTokens + (aiOutputs.usage?.totalTokens || 0),
     };
     const totalCostUsd = sttCostUsd + (notesCost?.totalCostUsd || 0);
 
@@ -399,6 +417,9 @@ export async function processNotulicMedia(options: NotulicCoreOptions): Promise<
               costUsd: sttCostUsd,
               costKnown: sttCacheHit || !sttProviderUsed.includes("deepgram"),
             }
+          : null,
+        vision: visualAnalyzed
+          ? { provider: "gemini", model: getVisionModel(), cacheHit: visualCacheHit, tokenUsage: visualUsage, costKnown: false }
           : null,
         notes: { model: modelUsed, tokenUsage: aiOutputs.usage || null, cost: notesCost || null },
       },

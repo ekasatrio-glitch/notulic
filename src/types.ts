@@ -31,6 +31,9 @@ export interface AppConfig {
   DEEPGRAM_BASE_URL?: string;
   DEEPGRAM_MODEL?: string;
   DEEPGRAM_LANGUAGE?: string;
+  VISION_API_KEY?: string;
+  VISION_BASE_URL?: string;
+  VISION_MODEL?: string;
   NOTES_API_KEY?: string;
   NOTES_BASE_URL?: string;
   NOTES_MODEL?: string;

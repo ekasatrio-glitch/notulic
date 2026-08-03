@@ -9,6 +9,7 @@ import {
   getDeepgramApiKey, getDeepgramLanguage, getDeepgramModel, getNotesApiKey,
   getNotesBaseUrl, getNotesModel, getResourceLimits, getSttApiKey, getSttBaseUrl,
   getSttModel, getSttProvider,
+  getVisionApiKey, getVisionBaseUrl, getVisionModel,
 } from "../utils/config.js";
 import { cancelJob, getActiveJob, jobSummary, readJob, sanitizeError, startJob } from "./jobs.js";
 
@@ -116,6 +117,7 @@ function createServer(): McpServer {
         minimumFreeDiskGb: limits.minFreeDiskGb,
         stt: { provider: getSttProvider(), endpoint: getSttBaseUrl(), model: getSttModel(), keyConfigured: !!getSttApiKey() },
         fallback: { provider: "deepgram", model: getDeepgramModel(), language: getDeepgramLanguage(), keyConfigured: !!getDeepgramApiKey() },
+        vision: { provider: "gemini", endpoint: getVisionBaseUrl() || "Gemini direct", model: getVisionModel(), keyConfigured: !!getVisionApiKey() },
         notes: { endpoint: getNotesBaseUrl() || "Gemini direct", model: getNotesModel(), keyConfigured: !!getNotesApiKey() },
         activeJob: active ? jobSummary(active) : null,
       });
